@@ -1,6 +1,6 @@
 # OpenMS community dashboard
 
-Private dashboard combining the Tally sign-up survey, GitHub and Discord metrics.
+Private dashboard combining the Tally sign-up survey, GitHub, Discord and LinkedIn metrics.
 Nightly: Python scripts fetch data into `data/*.parquet` → Quarto renders a static dashboard →
 copied to a folder served by nginx/Caddy behind a login.
 
@@ -10,7 +10,9 @@ ingest/tally.py             Tally API (or CSV export) -> survey_respondents, sur
 ingest/github.py            stars, issues/PRs, commits, discussions, contributors, releases, daily counts
 ingest/packages.py          monthly Bioconda + PyPI downloads (public data)
 ingest/discord_snapshot.py  member list with join dates, daily member counts, message counts per channel/author
-dashboard/index.qmd         the Quarto dashboard (pages: Overview, Survey, GitHub, Discord, Survey → activity)
+ingest/linkedin.py          LinkedIn page: follower count, daily follower gains, page views, post impressions
+scripts/linkedin_auth.py    one-time LinkedIn sign-in that prints the tokens for .env
+dashboard/index.qmd         the Quarto dashboard (pages: Overview, Survey, GitHub, Funder KPIs, Discord, LinkedIn, Survey → activity)
 refresh.sh                  fetch everything, render, deploy
 openms_survey_report.py     the old one-off PDF report (still works, uses ingest/common.py)
 ```
@@ -113,6 +115,32 @@ incremental. The member chart is reconstructed from current members' join dates 
 missing); exact counts and who-left tracking start from the first run. Threads and forum posts are not
 counted.
 
+**LinkedIn** (`LINKEDIN_*`, optional: left empty, `ingest.linkedin` is skipped). Uses LinkedIn's
+free Community Management API, so no Premium is needed. You do need a person who is a **super admin of the
+OpenMS LinkedIn page**. LinkedIn has to approve the app, which can take a few days to weeks.
+
+1. <https://www.linkedin.com/developers/apps> → *Create app*: name e.g. "OpenMS dashboard", *LinkedIn
+   Page* = the OpenMS page, a privacy policy URL (e.g. openms.de's), a logo. *Create*.
+2. *Settings* tab → *Verify* next to the page → send the link to a page super admin, who opens it
+   and clicks *Verify*.
+3. *Products* tab → *Community Management API* → *Request access* and fill in the form (use case:
+   "read-only analytics of our own page for an internal dashboard"). LinkedIn requires it to be the
+   **only** product on the app, so don't add "Sign In with LinkedIn" etc. to this app. The
+   Development tier is enough to read our own page's statistics; if LinkedIn asks for the Standard tier,
+   follow its instructions (a short screen recording of the use case).
+4. Once approved, *Auth* tab: copy *Client ID* / *Primary Client Secret* into `LINKEDIN_CLIENT_ID` /
+   `LINKEDIN_CLIENT_SECRET`, and under *Authorized redirect URLs* add `http://localhost:8765/callback`.
+   Check that the scopes list includes `rw_organization_admin`.
+5. Sign in once, as a page admin: `.venv/bin/python scripts/linkedin_auth.py` (works over SSH: open
+   the printed link in any browser and paste back the URL it redirects to). It prints
+   `LINKEDIN_REFRESH_TOKEN` and `LINKEDIN_ORG_ID` for `.env`.
+6. Test: `.venv/bin/python -m ingest.linkedin`.
+
+The refresh token lasts **one year**: when the nightly log shows `LinkedIn refresh token expires in …
+days` (or the run fails with 401), repeat step 5. If LinkedIn issues no refresh token, the script
+prints a 60-day `LINKEDIN_ACCESS_TOKEN` instead. LinkedIn only serves the last 12 months of daily
+stats, so turn this on early: older days are kept only because earlier runs stored them.
+
 Cron (nightly at 03:00):
 
 ```cron
@@ -141,4 +169,4 @@ location /community/ {
 - Use a manual CSV instead of the API: `.venv/bin/python -m ingest.tally --csv export.csv`
 - Check what the Tally API returns: `... -m ingest.tally --dump-raw raw.json` (contains personal data — delete after)
 - PDF report: `.venv/bin/python openms_survey_report.py export.csv -o report.pdf`
-- Data lives in `data/` (override with `OPENMS_DATA_DIR`). Back it up: Discord history and the nightly GitHub counts can't be re-fetched.
+- Data lives in `data/` (override with `OPENMS_DATA_DIR`). Back it up: Discord history, the nightly GitHub counts and LinkedIn stats older than 12 months can't be re-fetched.

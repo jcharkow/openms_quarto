@@ -88,6 +88,8 @@ releases = read_table("github_releases")
 dc_daily = read_table("discord_daily")
 dc_msgs = read_table("discord_messages")
 dc_members = read_table("discord_members")
+li_daily = read_table("linkedin_daily")
+li_stats = read_table("linkedin_stats")
 
 commits = read_table("github_commits")
 discussions = read_table("github_discussions")
@@ -173,7 +175,8 @@ else:
 ```{python}
 #| title: Data freshness
 tables = {"Survey respondents": resp, "GitHub daily snapshots": gh_daily, "GitHub issues/PRs": issues,
-          "Discord daily snapshots": dc_daily, "Discord messages": dc_msgs}
+          "Discord daily snapshots": dc_daily, "Discord messages": dc_msgs,
+          "LinkedIn daily snapshots": li_daily, "LinkedIn daily stats": li_stats}
 rows = "\n".join(f"| {k} | {len(v) if v is not None else 'not ingested'} |" for k, v in tables.items())
 Markdown(f"Built **{updated}**\n\n| Table | Rows |\n|---|---|\n{rows}")
 ```
@@ -590,6 +593,118 @@ if dc_msgs is not None and not dc_msgs.empty:
         color="channel:N", tooltip=["channel:N", alt.Tooltip("week:T", title="Week of"), "messages:Q"])
 else:
     none_msg("Discord message")
+```
+
+# LinkedIn
+
+```{python}
+#| include: false
+li30 = None
+if li_stats is not None and not li_stats.empty:
+    # LinkedIn's last two days are incomplete: compare the 30 days up to the newest stats day
+    li_end = li_stats.date.max()
+    li30 = li_stats[li_stats.date > li_end - pd.Timedelta(days=30)]
+
+def li_sum(col):
+    return int(li30[col].fillna(0).sum()) if li30 is not None and col in li30 else "–"
+```
+
+## Row {height=22%}
+
+```{python}
+#| content: valuebox
+#| title: "Followers"
+dict(icon="linkedin", color="primary",
+     value=int(li_daily.sort_values("date").followers.iloc[-1]) if li_daily is not None and not li_daily.empty else "–")
+```
+
+```{python}
+#| content: valuebox
+#| title: "New followers (30 days)"
+dict(icon="person-plus", color="success",
+     value=(li_sum("organic_follower_gain") + li_sum("paid_follower_gain")) if li30 is not None else "–")
+```
+
+```{python}
+#| content: valuebox
+#| title: "Page views (30 days)"
+dict(icon="eye", color="info", value=li_sum("page_views"))
+```
+
+```{python}
+#| content: valuebox
+#| title: "Post impressions (30 days)"
+dict(icon="megaphone", color="secondary", value=li_sum("impressions"))
+```
+
+## Row
+
+```{python}
+#| title: Followers over time
+#| footer: "Reconstructed = today's count minus the daily follower gains since (unfollows are not reported, so the past is slightly understated). Daily count = exact, from our snapshots."
+if li_daily is not None and not li_daily.empty:
+    parts = [pd.DataFrame({"date": li_daily.date, "followers": li_daily.followers, "series": "Daily count"})]
+    if li_stats is not None and not li_stats.empty:
+        first = li_daily.sort_values("date").iloc[0]
+        g = li_stats.set_index("date")[["organic_follower_gain", "paid_follower_gain"]].fillna(0).sum(axis=1)
+        g = g[g.index < first.date].sort_index()
+        if len(g):
+            back = first.followers - g[::-1].cumsum()[::-1]   # followers at the start of each day
+            parts.insert(0, pd.DataFrame({"date": back.index, "followers": back.values.astype(float),
+                                          "series": "Reconstructed from daily gains"}))
+    alt.Chart(pd.concat(parts)).mark_line(interpolate="step-after").encode(
+        x=alt.X("date:T", title=None), y=alt.Y("followers:Q", title="Followers", scale=alt.Scale(zero=False)),
+        color=alt.Color("series:N", sort=["Reconstructed from daily gains", "Daily count"]),
+        tooltip=["series:N", "date:T", "followers:Q"])
+else:
+    none_msg("LinkedIn")
+```
+
+```{python}
+#| title: Page views and new followers per week
+if li_stats is not None and not li_stats.empty:
+    w = (li_stats.assign(week=li_stats.date.dt.to_period("W").dt.start_time,
+                         new_followers=li_stats.organic_follower_gain.fillna(0) + li_stats.paid_follower_gain.fillna(0))
+         .groupby("week")[["page_views", "new_followers"]].sum().reset_index()
+         .melt(id_vars="week", var_name="metric", value_name="n"))
+    w["metric"] = w.metric.map({"page_views": "Page views", "new_followers": "New followers"})
+    alt.Chart(w).mark_line(point=True).encode(
+        x=alt.X("week:T", title=None), y=alt.Y("n:Q", title="Per week"), color="metric:N",
+        tooltip=["metric:N", alt.Tooltip("week:T", title="Week of"), "n:Q"])
+else:
+    none_msg("LinkedIn")
+```
+
+## Row
+
+```{python}
+#| title: Post impressions and interactions per month
+#| footer: "Interactions = clicks + reactions + comments + reposts. Organic and sponsored posts together."
+if li_stats is not None and not li_stats.empty:
+    m = li_stats.assign(month=li_stats.date.dt.to_period("M").dt.to_timestamp())
+    m = m.assign(interactions=m[["clicks", "likes", "comments", "shares"]].fillna(0).sum(axis=1))
+    m = m.groupby("month")[["impressions", "interactions"]].sum().reset_index()
+    base = alt.Chart(m).encode(x=alt.X("yearmonth(month):O", title=None))
+    bars = base.mark_bar(color=BLUE).encode(
+        y=alt.Y("impressions:Q", title="Impressions", axis=alt.Axis(titleColor=BLUE)),
+        tooltip=[alt.Tooltip("yearmonth(month):O", title="Month"), "impressions:Q", "interactions:Q"])
+    line = base.mark_line(color=ORANGE, point=True, strokeWidth=2).encode(
+        y=alt.Y("interactions:Q", title="Interactions", axis=alt.Axis(titleColor=ORANGE, grid=False)),
+        tooltip=[alt.Tooltip("yearmonth(month):O", title="Month"), "impressions:Q", "interactions:Q"])
+    alt.layer(bars, line).resolve_scale(y="independent")
+else:
+    none_msg("LinkedIn")
+```
+
+```{python}
+#| title: About these numbers
+Markdown("""
+- From the LinkedIn Community Management API, page-wide totals only (no member names, no post text).
+- LinkedIn serves only the **last 12 months** of daily stats; older days are here because earlier
+  nightly runs stored them. Follower totals (the *Daily count*) start with the first run.
+- The newest one or two days are incomplete and are re-fetched on the next runs.
+- *New followers* are gains; LinkedIn does not report unfollows per day.
+""")
 ```
 
 # Survey → activity
