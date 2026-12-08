@@ -114,4 +114,18 @@ write_table(pd.DataFrame({
     "channel_id": "1", "channel": rng.choice(["general", "help"], 800), "message_id": np.arange(800, dtype="int64"),
     "author": rng.choice(["helper", "dev", "user3", "user7"], 800), "author_is_bot": False,
     "created_at": now - pd.to_timedelta(rng.integers(0, 150 * 24, 800), unit="h")}), "discord_messages")
+
+# --- LinkedIn -----------------------------------------------------------------
+li_days = pd.date_range(now - pd.Timedelta(days=500), now - pd.Timedelta(days=2))
+n = len(li_days)
+impr = rng.integers(50, 400, n) * (1 + 5 * (rng.random(n) < .1))   # post days spike
+write_table(pd.DataFrame({
+    "date": li_days, "organic_follower_gain": rng.integers(0, 8, n), "paid_follower_gain": 0,
+    "page_views": rng.integers(5, 60, n), "impressions": impr, "unique_impressions": (impr * .7).astype(int),
+    "clicks": (impr * .03).astype(int), "likes": (impr * .02).astype(int), "comments": (impr * .002).astype(int),
+    "shares": (impr * .003).astype(int), "engagement": .05}).astype({c: "Float64" for c in [
+        "organic_follower_gain", "paid_follower_gain", "page_views", "impressions", "unique_impressions",
+        "clicks", "likes", "comments", "shares", "engagement"]}), "linkedin_stats")
+snap = pd.date_range(now - pd.Timedelta(days=60), now)
+write_table(pd.DataFrame({"date": snap, "followers": 2400 + 3 * np.arange(len(snap))}), "linkedin_daily")
 print(f"Fake data written to {DATA_DIR}")

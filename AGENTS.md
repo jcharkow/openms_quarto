@@ -4,7 +4,7 @@ Guidance for AI coding agents (Claude Code, Codex, etc.) working in this repo. H
 
 ## What this is
 
-A private, self-hosted dashboard for the OpenMS community: Tally sign-up survey + GitHub + Discord.
+A private, self-hosted dashboard for the OpenMS community: Tally sign-up survey + GitHub + Discord + LinkedIn.
 Nightly `refresh.sh`: `ingest/*.py` fetch APIs → `data/*.parquet` → Quarto renders
 `dashboard/index.qmd` to static HTML → rsync to a web folder behind a login.
 
@@ -21,6 +21,8 @@ Studio in 2026). Keep it lightweight: no database, no app server, no SaaS in the
 | `ingest/packages.py` | → `package_downloads`, `package_services` (Bioconda monthly parquet + ClickPy/PyPI, public) |
 | `FUNDER_METRICS.md` | Which de.NBI report KPIs are automated on the Funder KPIs page and which are still missing |
 | `ingest/discord_snapshot.py` | → `discord_daily`, `discord_members`, `discord_messages` |
+| `ingest/linkedin.py` | → `linkedin_daily` (follower count), `linkedin_stats` (daily gains, page views, post impressions); skips if not configured |
+| `scripts/linkedin_auth.py` | One-time OAuth sign-in for LinkedIn; prints `LINKEDIN_REFRESH_TOKEN` / `LINKEDIN_ORG_ID` |
 | `dashboard/index.qmd` | The whole dashboard (one file, `#` headings = pages) |
 | `Dockerfile`, `docker-compose.yml`, `docker-refresh.sh` | Image with Python deps + Quarto running `refresh.sh`. `docker-refresh.sh` sources `.env` with bash and passes vars with `-e NAME` (never `env_file`: Compose's parser keeps inline comments), runs as the host user; compose pins the image paths in `environment:` and mounts `data/` + site dir. CI builds it, renders fake data inside and checks the `.env` pass-through |
 | `setup.sh` | Creates/repairs `.venv` (uv or venv+pip); `refresh.sh` calls it on first run or when `requirements.txt` changes |
@@ -43,7 +45,8 @@ Ingest modules run as `python -m ingest.<name>` from the repo root.
 - **Never commit** `.env`, `data/`, CSV exports, PDFs, or rendered output (see `.gitignore`).
 - **Never run ingest or `make_fake_data.py` against the real `data/` while testing.** Set
   `OPENMS_DATA_DIR` to a scratch directory. `make_fake_data.py` refuses real `data/` unless `--force`.
-- **History is irreplaceable.** `discord_daily`, `discord_members` (left_seen), `github_daily` (and an old
+- **History is irreplaceable.** `discord_daily`, `discord_members` (left_seen), `linkedin_daily`,
+  `linkedin_stats` (LinkedIn serves only 12 months), `github_daily` (and an old
   `github_traffic`, no longer ingested) accumulate over runs and cannot be re-fetched. Ingest changes must merge with
   existing tables (`upsert` pattern), never drop old rows.
 
@@ -107,6 +110,10 @@ See `.claude/skills/` for step-by-step workflows.
 - Tally API answer shapes vary by question type (labels, option ids, objects); `tally._label`
   handles the known cases. Untitled checkbox questions become `Untitled checkboxes field (<option>)`
   to match the CSV export.
+- LinkedIn: Community Management API (versioned `/rest`, `LinkedIn-Version: YYYYMM`, default two months
+  back, override `LINKEDIN_API_VERSION`). Rest.li query strings (`timeIntervals=(timeRange:(...))`, encoded
+  URNs) are built by hand, not via `params=`, which would encode the parentheses. `linkedin_stats` merges
+  with `combine_first` so an endpoint that 403s keeps its old values. Refresh tokens last one year.
 - Charts in hidden tabs/pages are drawn 0 px wide; the init cell fires a window resize on tab show so
   Vega re-measures. `check_browser.py` catches blank charts, stuck tables and JS errors that
   `check_render.py` (HTML only) can't see.
